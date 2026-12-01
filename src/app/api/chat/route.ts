@@ -148,7 +148,11 @@ export async function GET(request: Request) {
   const origin = request.headers.get("origin");
 
   if (origin && !isAllowedOrigin(origin)) {
-    return NextResponse.json({ error: "Origin not allowed." }, { status: 403 });
+    return jsonResponse(
+      { error: "Origin not allowed." },
+      403,
+      origin
+    );
   }
 
   return jsonResponse(
@@ -167,7 +171,10 @@ export async function OPTIONS(request: Request) {
   const origin = request.headers.get("origin");
 
   if (!origin || !isAllowedOrigin(origin)) {
-    return new Response(null, { status: 403 });
+    return new Response(null, {
+      status: 403,
+      headers: corsHeaders(origin),
+    });
   }
 
   return new Response(null, {
