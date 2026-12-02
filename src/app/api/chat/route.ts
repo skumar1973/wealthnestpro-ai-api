@@ -163,6 +163,44 @@ function createGroqSseResponse(
   });
 }
 
+function createFallbackSseResponse(
+  message: string,
+  origin: string | null
+): Response {
+  const encoder = new TextEncoder();
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(
+        encoder.encode(
+          `data: ${JSON.stringify({
+            type: "token",
+            text: message,
+          })}\n\n`
+        )
+      );
+
+      controller.enqueue(
+        encoder.encode(
+          `data: ${JSON.stringify({ type: "done" })}\n\n`
+        )
+      );
+
+      controller.close();
+    },
+  });
+
+  const headers = corsHeaders(origin);
+  headers.set("Content-Type", "text/event-stream; charset=utf-8");
+  headers.set("Cache-Control", "no-cache, no-transform");
+  headers.set("X-Accel-Buffering", "no");
+
+  return new Response(stream, {
+    status: 200,
+    headers,
+  });
+}
+
 function checkRateLimit(ip: string) {
   const now = Date.now();
 
@@ -376,7 +414,13 @@ export async function POST(request: Request) {
   const history = validateHistory(data.history);
 
   const relevantFAQs = searchKnowledge(message, 3);
-
+  if (relevantFAQs.length === 0) {
+    return createFallbackSseResponse(
+      "I don't have verified information about that question yet. Please visit wealthnestpro.in and use the Contact page to get help from our team.",
+      origin
+    );
+  }
+  
   const knowledgeContext =
     relevantFAQs.length > 0
       ? relevantFAQs
