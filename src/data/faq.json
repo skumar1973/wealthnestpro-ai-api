@@ -1,0 +1,53 @@
+
+[
+  {
+    "id": "services",
+    "question": "What services do you offer?",
+    "answer": "We provide home loan assistance, property loan assistance, and home loan balance transfer support. Please contact our team to confirm which options are currently available for your property and situation.",
+    "keywords": [
+      "services",
+      "home loan",
+      "property loan",
+      "balance transfer",
+      "loan services"
+    ]
+  },
+  {
+    "id": "contact",
+    "question": "How can I contact you?",
+    "answer": "Please contact the WealthNestPro team through the contact details listed on the official website: https://wealthnestpro.in. Use the website's Contact page for the latest phone number and email address.",
+    "keywords": [
+      "contact",
+      "phone",
+      "email",
+      "address",
+      "call",
+      "reach",
+      "contact details"
+    ]
+  },
+  {
+    "id": "loan-process",
+    "question": "How does a home loan work?",
+    "answer": "A home loan is a loan provided by a lender to help finance the purchase or construction of a property. The lender reviews the applicant's documents, income, credit profile, property details, and eligibility. Terms, interest rates, and approval are determined by the lender.",
+    "keywords": [
+      "home loan process",
+      "how home loan works",
+      "loan process",
+      "eligibility",
+      "loan approval"
+    ]
+  },
+  {
+    "id": "balance-transfer",
+    "question": "What is a home loan balance transfer?",
+    "answer": "A home loan balance transfer means moving an existing home loan from one lender to another, usually to explore better loan terms. The new lender evaluates eligibility, outstanding balance, property documents, and applicable charges before approving the transfer.",
+    "keywords": [
+      "balance transfer",
+      "transfer home loan",
+      "switch bank",
+      "existing loan",
+      "lower interest"
+    ]
+  }
+]
