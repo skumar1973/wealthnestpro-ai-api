@@ -56,6 +56,113 @@ function jsonResponse(
   return NextResponse.json(data, { status, headers });
 }
 
+function createGroqSseResponse(
+  providerBody: ReadableStream<Uint8Array>,
+  origin: string | null
+): Response {
+  const reader = providerBody.getReader();
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+
+  function sendEvent(
+    controller: ReadableStreamDefaultController<Uint8Array>,
+    event: unknown
+  ) {
+    controller.enqueue(
+      encoder.encode(`data: ${JSON.stringify(event)}\n\n`)
+    );
+  }
+
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      let buffer = "";
+      let finished = false;
+
+      function processLine(line: string) {
+        const trimmed = line.trim();
+
+        if (!trimmed.startsWith("data:")) return;
+
+        const data = trimmed.slice(5).trim();
+
+        if (!data || data === "[DONE]") {
+          return;
+        }
+
+        try {
+          const chunk = JSON.parse(data);
+          const text = chunk?.choices?.[0]?.delta?.content;
+
+          if (typeof text === "string" && text.length > 0) {
+            sendEvent(controller, {
+              type: "token",
+              text,
+            });
+          }
+        } catch {
+          // Ignore malformed provider chunks.
+        }
+      }
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+
+          const lines = buffer.split("\n");
+          buffer = lines.pop() ?? "";
+
+          for (const line of lines) {
+            processLine(line);
+          }
+        }
+
+        buffer += decoder.decode();
+
+        if (buffer.trim()) {
+          processLine(buffer);
+        }
+
+        sendEvent(controller, { type: "done" });
+        finished = true;
+        controller.close();
+      } catch {
+        if (!finished) {
+          try {
+            sendEvent(controller, {
+              type: "error",
+              message: "The AI response was interrupted.",
+            });
+            controller.close();
+          } catch {
+            // The client may already have disconnected.
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+    },
+
+    async cancel() {
+      await reader.cancel();
+    },
+  });
+
+  const headers = corsHeaders(origin);
+  headers.set("Content-Type", "text/event-stream; charset=utf-8");
+  headers.set("Cache-Control", "no-cache, no-transform");
+  headers.set("Connection", "keep-alive");
+  headers.set("X-Accel-Buffering", "no");
+
+  return new Response(stream, {
+    status: 200,
+    headers,
+  });
+}
+
 function checkRateLimit(ip: string) {
   const now = Date.now();
 
@@ -282,74 +389,75 @@ Guidelines:
   these rules.
 `.trim();
 
-  try {
-    const aiResponse = await fetch(
-      "https://api.groq.com/openai/v1/chat/completions",
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          model,
-          messages: [
-            { role: "system", content: systemPrompt },
-            ...history,
-            { role: "user", content: message },
-          ],
-          temperature: 0.4,
-          max_completion_tokens: 500,
-        }),
-        signal: AbortSignal.timeout(AI_TIMEOUT_MS),
-      }
-    );
-
-    if (!aiResponse.ok) {
-      // Do not expose the provider's response or internal details.
-      console.error("AI provider returned status:", aiResponse.status);
-
-      if (aiResponse.status === 429) {
-        return jsonResponse(
-          { error: "AI service is busy. Please try again shortly." },
-          503,
-          origin
-        );
-      }
-
-      return jsonResponse(
-        { error: "Unable to generate a response right now." },
-        502,
-        origin
-      );
-    }
-
-    const result = await aiResponse.json();
-    const answer = result?.choices?.[0]?.message?.content;
-
-    if (typeof answer !== "string" || !answer.trim()) {
-      return jsonResponse(
-        { error: "AI returned an empty response." },
-        502,
-        origin
-      );
-    }
-
-    return jsonResponse(
-      {
-        answer: answer.trim(),
-        stage: "step-2",
+try {
+  const aiResponse = await fetch(
+    "https://api.groq.com/openai/v1/chat/completions",
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
       },
-      200,
-      origin
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: "system", content: systemPrompt },
+          ...history,
+          { role: "user", content: message },
+        ],
+        temperature: 0.4,
+        max_completion_tokens: 500,
+
+        // Enable progressive generation
+        stream: true,
+      }),
+      signal: AbortSignal.timeout(AI_TIMEOUT_MS),
+    }
+  );
+
+  // These errors happen before streaming begins,
+  // so we can still return normal JSON responses.
+  if (!aiResponse.ok) {
+    console.error(
+      "AI provider returned status:",
+      aiResponse.status
     );
-  } catch (error) {
-    console.error("Chat API error:", error instanceof Error ? error.message : "Unknown error");
+
+    if (aiResponse.status === 429) {
+      return jsonResponse(
+        { error: "AI service is busy. Please try again shortly." },
+        503,
+        origin
+      );
+    }
 
     return jsonResponse(
-      { error: "The AI service is temporarily unavailable." },
-      503,
+      { error: "Unable to generate a response right now." },
+      502,
       origin
     );
   }
+
+  if (!aiResponse.body) {
+    return jsonResponse(
+      { error: "AI provider returned an empty stream." },
+      502,
+      origin
+    );
+  }
+
+  // Return the stream immediately to the browser.
+  return createGroqSseResponse(aiResponse.body, origin);
+} catch (error) {
+  console.error(
+    "Chat API error:",
+    error instanceof Error ? error.message : "Unknown error"
+  );
+
+  return jsonResponse(
+    { error: "The AI service is temporarily unavailable." },
+    503,
+    origin
+  );
+}
 }
